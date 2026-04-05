@@ -1,14 +1,24 @@
 import pickle
 
-import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.preprocessing import LabelEncoder
 
 
 FEATURE_COLUMNS = ["batting_team","bowling_team", "venue", 
                    "current_score", "runs_needed", "balls_remaining",
                    "wickets_left", "run_rate", "required_rate", "run_rate_diff"]
+
+
+def fit_label_map(series):
+    classes = sorted(series.astype(str).unique().tolist())
+    return {label: index for index, label in enumerate(classes)}
+
+
+def encode_from_map(mapping, value):
+    value = str(value)
+    if value not in mapping:
+        raise ValueError(f"Value '{value}' not present in training classes")
+    return int(mapping[value])
 
 
 @st.cache_resource
@@ -26,21 +36,18 @@ def load_artifacts():
     )
     df = df[df["inning"] == 2].copy()
 
-    le_bat = LabelEncoder()
-    le_bowl = LabelEncoder()
-    le_venue = LabelEncoder()
-    le_bat.fit(df["batting_team"].astype(str))
-    le_bowl.fit(df["bowling_team"].astype(str))
-    le_venue.fit(df["venue"].astype(str))
+    bat_map = fit_label_map(df["batting_team"])
+    bowl_map = fit_label_map(df["bowling_team"])
+    venue_map = fit_label_map(df["venue"])
 
     teams = sorted(pd.concat([df["batting_team"], df["bowling_team"]]).astype(str).unique().tolist())
     venues = sorted(df["venue"].dropna().astype(str).unique().tolist())
 
-    return model, le_bat, le_bowl, le_venue, teams, venues
+    return model, bat_map, bowl_map, venue_map, teams, venues
 
 
 def build_feature_row( batting_team, bowling_team, venue, current_score, target,
-                       balls_remaining, wickets_left, le_bat, le_bowl, le_venue ):
+                       balls_remaining, wickets_left, bat_map, bowl_map, venue_map ):
     runs_needed = max(target - current_score, 0)
     balls_bowled = 120 - balls_remaining
     overs_bowled = balls_bowled / 6 if balls_bowled > 0 else 0
@@ -49,9 +56,9 @@ def build_feature_row( batting_team, bowling_team, venue, current_score, target,
     run_rate_diff = run_rate - required_rate
 
     feature_values = {
-        "batting_team": int(le_bat.transform([batting_team])[0]),
-        "bowling_team": int(le_bowl.transform([bowling_team])[0]),
-        "venue": int(le_venue.transform([venue])[0]),
+        "batting_team": encode_from_map(bat_map, batting_team),
+        "bowling_team": encode_from_map(bowl_map, bowling_team),
+        "venue": encode_from_map(venue_map, venue),
         "current_score": float(current_score),
         "runs_needed": float(runs_needed),
         "balls_remaining": float(balls_remaining),
@@ -66,7 +73,7 @@ def build_feature_row( batting_team, bowling_team, venue, current_score, target,
 def main():
     st.set_page_config(page_title="IPL Win Predictor", page_icon="🏏", layout="centered")
 
-    model, le_bat, le_bowl, le_venue, teams, venues = load_artifacts()
+    model, bat_map, bowl_map, venue_map, teams, venues = load_artifacts()
 
     st.title("IPL Win Probability Predictor")
     st.markdown("---")
@@ -105,7 +112,7 @@ def main():
 
         try:
             input_df = build_feature_row( batting_team, bowling_team, venue, current_score, target,
-                                          balls_remaining, wickets_left, le_bat, le_bowl, le_venue )
+                                          balls_remaining, wickets_left, bat_map, bowl_map, venue_map )
         except ValueError:
             st.error("Selected team or venue was not seen during training.")
             return
